@@ -168,11 +168,40 @@ pub struct UpdateConfig {
     pub interval_hours: u32,
 }
 
+/// This build makes no update checks (see `state::update`); the section is
+/// kept so existing configs still load.
 impl Default for UpdateConfig {
     fn default() -> Self {
         UpdateConfig {
-            check: true,
+            check: false,
             interval_hours: 24,
+        }
+    }
+}
+
+/// Quota and route from the hosting service Claude Code is pointed at (see
+/// `hosting`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HostingConfig {
+    pub enabled: bool,
+    /// The service address; unset, `ANTHROPIC_BASE_URL` from the environment,
+    /// else from Claude settings' `env`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// Ask the service for quota this often, in seconds (at least 10).
+    pub refresh_secs: u32,
+    /// Check that the routed runtime answers this often, in seconds.
+    pub link_refresh_secs: u32,
+}
+
+impl Default for HostingConfig {
+    fn default() -> Self {
+        HostingConfig {
+            enabled: true,
+            base_url: None,
+            refresh_secs: 60,
+            link_refresh_secs: 300,
         }
     }
 }
@@ -200,6 +229,7 @@ pub struct Config {
     pub palette_overrides: BTreeMap<String, String>,
     pub git: GitConfig,
     pub update: UpdateConfig,
+    pub hosting: HostingConfig,
     /// The line drawn for each background task (`subagentStatusLine`); a
     /// built-in line when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,6 +256,7 @@ impl Default for Config {
             palette_overrides: BTreeMap::new(),
             git: GitConfig::default(),
             update: UpdateConfig::default(),
+            hosting: HostingConfig::default(),
             subagent: None,
             lines: Vec::new(),
         }

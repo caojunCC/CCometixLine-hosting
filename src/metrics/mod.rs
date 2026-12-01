@@ -5,6 +5,7 @@
 mod code;
 mod custom;
 pub mod fmt;
+mod hosting;
 mod identity;
 mod live;
 mod projection;
@@ -279,6 +280,7 @@ pub fn catalog() -> &'static [Metric] {
         all.extend(custom::metrics());
         all.extend(live::metrics());
         all.extend(task::metrics());
+        all.extend(hosting::metrics());
         all
     })
 }

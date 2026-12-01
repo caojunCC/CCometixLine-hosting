@@ -48,10 +48,11 @@ pub enum IconKey {
     Tools,
     Ttft,
     Speed,
+    Hosting,
 }
 
 impl IconKey {
-    pub const ALL: [IconKey; 31] = [
+    pub const ALL: [IconKey; 32] = [
         IconKey::Model,
         IconKey::Effort,
         IconKey::Thinking,
@@ -83,6 +84,7 @@ impl IconKey {
         IconKey::Tools,
         IconKey::Ttft,
         IconKey::Speed,
+        IconKey::Hosting,
     ];
 
     /// A short lowercase name, for pickers.
@@ -133,6 +135,7 @@ pub fn icon(key: IconKey, tier: GlyphTier) -> &'static str {
         IconKey::Tools => ("\u{f0ad}", "⚒"),
         IconKey::Ttft => ("\u{f251}", "⧖"),
         IconKey::Speed => ("\u{f04c5}", "⇶"),
+        IconKey::Hosting => ("\u{f0c2}", "☁"),
     };
     match tier {
         GlyphTier::Nerd => nerd,

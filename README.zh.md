@@ -9,6 +9,75 @@
 
 ![Claude Code 中的 CCometixLine](assets/hero.webp)
 
+## 托管服务版（本 fork）
+
+本仓库 fork 自 [Haleclipse/CCometixLine](https://github.com/Haleclipse/CCometixLine)（MIT），用于 Claude Code 的 `ANTHROPIC_BASE_URL` 指向托管服务、由服务端用订阅账号中继推理的场景。与上游的区别：
+
+- **会话一开始就显示账号额度**：上游的 `quota.5h`、`quota.7d`、`quota.eta` 只读 Claude Code 在收到第一次回复后写进状态栏输入的 `rate_limits`。本版本还会从托管服务的 `GET /v1/limits` 读取令牌所路由账号的 5 小时、7 天窗口，所以第一次回复前就能显示。如果服务端看到的数据比本会话最近一次回复更新（同一账号上有其他人或其他设备在用），以服务端数据为准。
+- **显示托管路由**：新指标 `hosting.route` 显示令牌当前调用的账号。出问题时显示对应状态：运行时没有运行为 `stopped`，运行时无应答为 `runtime down`，令牌未分配路由为 `no route`，令牌被拒为 `token invalid`，服务无响应为 `offline`。
+- **不访问外网**：去掉了上游向 npm、npmmirror 和 GitHub 查询新版本的请求。除了 Claude Code 自己使用的托管服务地址，本版本不发出任何网络请求；`git` 等本地命令照常运行。
+- **默认预置 `hosting`**：使用 Unicode 字形，不需要 Nerd Font。一行显示模型、上下文、5h/7d 配速条、预计用尽时间和路由账号：
+
+```text
+◆ Sonnet 4.6 │ ◔ 34% │ 5h ▀▀▀▀▀▀▀▀ 42% · 18:13 ⇣14% │ 7d ▀▀▀▀▀▀▀▀ 13% · Fri 20:00 ⇣42%        ☁ acc-team
+```
+
+配速条的每一格 `▀`，上半格是已用额度，下半格是窗口已经过去的时间。`⇡8%` 表示用量比时间进度快 8 个百分点，`⇣` 表示慢于时间进度，`±0%` 表示持平。如果按当前速度会在重置前用完，行末追加 `⇥ 5h limit in 25:43`。
+
+### 工作方式
+
+- **服务地址**：取 `config.toml` 的 `[hosting] base_url`；未设置时取 `ANTHROPIC_BASE_URL`，先查环境变量，再查 Claude 设置文件的 `env`（依次为项目的 `.claude/settings.local.json`、`.claude/settings.json` 和用户的 `settings.json`）。官方 API（`*.anthropic.com`、`*.claude.ai`）一律不访问。
+- **令牌**：依次取 `ANTHROPIC_AUTH_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY`，同样先查环境变量、再查设置文件的 `env`，也就是 Claude Code 自己发给这个服务的令牌。令牌只发往上面的服务地址，由 curl 作为 `Authorization: Bearer` 头发送。令牌经标准输入交给 curl，不出现在命令行参数里，也不写入缓存文件。
+- **渲染不等待网络**：渲染只读取 `~/.claude/ccline/state/hosting/` 下的缓存。缓存到期时，在后台启动 `ccline hosting-refresh` 刷新：额度默认每 60 秒一次，运行时状态每 300 秒一次。如果服务没有这些接口（返回 404），一小时后再试，期间不显示 `hosting.route`。
+- 需要系统里有 `curl`；macOS、常见 Linux 发行版和 Windows 10 及以上版本都自带。
+
+### 配置
+
+```toml
+[hosting]
+enabled = true            # 设为 false 关闭托管支持（仍然不检查更新）
+# base_url = "https://your-service.example"   # 默认取 ANTHROPIC_BASE_URL
+refresh_secs = 60         # 读取额度的间隔，至少 10 秒
+link_refresh_secs = 300   # 检查运行时的间隔
+```
+
+`hosting.route` 和其他指标一样，可以放进任意一行。模板字段为 `account`、`environment`、`device`、`state`。
+
+### 诊断
+
+运行 `ccline hosting`：显示找到的服务地址和令牌来源（不显示令牌本身），立即向服务请求一次，然后打印路由、额度和运行时状态。
+
+### 托管服务需要提供的接口
+
+这两个只读接口和 `POST /v1/messages` 位于同一个入口，使用同一个推理令牌（`Authorization: Bearer` 或 `x-api-key`）。
+
+`GET /v1/limits`：返回令牌所路由的账号，以及该账号的额度窗口。
+
+```json
+{
+  "route": { "accountId": "acc-team", "environmentId": "env-team", "deviceId": "d1" },
+  "limits": {
+    "observedAt": 1764576000000,
+    "status": "allowed",
+    "representativeClaim": "five_hour",
+    "windows": {
+      "5h": { "utilization": 0.42, "resetsAt": 1764584000000, "status": "allowed" },
+      "7d": { "utilization": 0.13, "resetsAt": 1764900000000, "status": "allowed" }
+    }
+  }
+}
+```
+
+- `utilization` 是 0–1 的比例，时间都是 Unix 毫秒。`observedAt` 是服务端最近一次在该账号的回复中看到 `anthropic-ratelimit-unified-*` 头的时间。还没有数据时，`limits` 为 `null`。
+- 令牌无效时返回 401 或 403；令牌未分配路由时返回 409，错误信息里包含 `route_unassigned`。
+
+`GET /v1/link`：返回路由的运行时是否应答。本版本只读取其中的 `runtime` 字段，例如 `{"runtime": {"healthy": false, "error": "environment_not_running"}}`。
+
+### 安装
+
+本版本只通过本仓库的 [Releases](https://github.com/caojunCC/CCometixLine-hosting/releases) 和源码构建分发；npm 上的 `@cometix/ccline` 是上游版本，不含这些改动。下载和安装步骤见下文「安装」。
+
+
 ## 亮点
 
 - **会话状态一眼可见**：模型与推理强度、目录、git、上下文占用、提示缓存的剩余时间与命中率、5 小时与每周额度（以及用量比时间快还是慢）、费用、PR 等，共 30 多项指标。
@@ -23,27 +92,12 @@
 
 ## 安装
 
-```bash
-npm install -g @cometix/ccline
-```
-
-<details>
-<summary>yarn、pnpm、npm 镜像</summary>
-
-```bash
-yarn global add @cometix/ccline
-pnpm add -g @cometix/ccline
-npm install -g @cometix/ccline --registry https://registry.npmmirror.com
-```
-
-</details>
-
-安装后程序位于 `~/.claude/ccline/ccline`，同时提供全局命令 `ccline`。以后更新：`npm update -g @cometix/ccline`。
+从本仓库 [Releases](https://github.com/caojunCC/CCometixLine-hosting/releases) 下载对应平台的压缩包，或从源码构建。npm 上的 `@cometix/ccline` 是上游版本，不含托管服务支持。
 
 <details>
 <summary>手动下载</summary>
 
-从 [Releases](https://github.com/Haleclipse/CCometixLine/releases) 下载对应平台的压缩包，把程序放到 `~/.claude/ccline/ccline`（Windows 为 `ccline.exe`）。
+从 [Releases](https://github.com/caojunCC/CCometixLine-hosting/releases) 下载对应平台的压缩包，把程序放到 `~/.claude/ccline/ccline`（Windows 为 `ccline.exe`）。
 
 | 平台 | 压缩包 |
 |---|---|
@@ -67,8 +121,8 @@ mv ccline ~/.claude/ccline/ && chmod +x ~/.claude/ccline/ccline
 <summary>从源码构建</summary>
 
 ```bash
-git clone https://github.com/Haleclipse/CCometixLine.git
-cd CCometixLine
+git clone https://github.com/caojunCC/CCometixLine-hosting.git
+cd CCometixLine-hosting
 cargo build --release
 mkdir -p ~/.claude/ccline
 cp target/release/ccometixline ~/.claude/ccline/ccline
@@ -239,7 +293,8 @@ ccline mod uninstall
 |---|---|
 | `ccline` | 在终端里运行时打开配置器；Claude Code 通过管道传入会话数据时绘制状态栏 |
 | `ccline preview` | 用内置示例会话渲染你的配置（`--all`、`-s <名称或 JSON 文件>`、`--subagent`、`--list`） |
-| `ccline update` | 立即检查新版本。ccline 平时每天在后台检查一次，有新版本时显示 `update`；它从不自行下载 |
+| `ccline update` | 本版本不检查更新，只显示 Releases 地址 |
+| `ccline hosting` | 显示托管服务地址、令牌来源，并立即读取一次路由、额度和运行时状态 |
 | `ccline mod` | 安装、更新或移除配套 mod |
 
 ## 环境要求
@@ -250,7 +305,7 @@ ccline mod uninstall
 
 ## 从 v1 升级
 
-v2 是重写版，配置格式全新，不读取 v1 的 `config.toml` 和主题。在配置器里选一个预置开始即可；默认的 `cometix` 保留了 v1 的样子。`models.toml` 原样沿用。`--theme` 和 Claude Code 补丁功能已移除。
+v2 是重写版，配置格式全新，不读取 v1 的 `config.toml` 和主题。在配置器里选一个预置开始即可；`cometix` 保留了 v1 的样子（本版本的默认预置是 `hosting`）。`models.toml` 原样沿用。`--theme` 和 Claude Code 补丁功能已移除。
 
 ## 开发
 
@@ -266,7 +321,7 @@ cargo build --release
 
 ## 许可证
 
-[MIT](LICENSE)
+[MIT](LICENSE)。原作者为 Haleclipse（[CCometixLine](https://github.com/Haleclipse/CCometixLine)），托管服务适配部分同样以 MIT 发布。
 
 ## Star History
 

@@ -559,6 +559,7 @@ impl Scenario {
             today_cost: self.today,
             latest_version: self.latest.map(str::to_string),
             bridge: self.bridge(now).map(std::rc::Rc::new),
+            hosting: None,
         }
     }
 }
@@ -656,7 +657,8 @@ mod tests {
             .collect();
         for m in metrics::catalog() {
             let id = m.meta.id;
-            if id == "cmd" || id.starts_with("task.") {
+            // hosting.* read the hosting service's answers, not the input.
+            if id == "cmd" || id.starts_with("task.") || id.starts_with("hosting.") {
                 continue;
             }
             let shown = |name: &str| {

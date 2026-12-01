@@ -21,8 +21,11 @@ pub struct Cli {
 pub enum Command {
     /// Render built-in sample sessions (or a captured JSON file) with your config
     Preview(PreviewArgs),
-    /// Check for a newer ccline now and show how to upgrade
+    /// Where to get a newer ccline (this build makes no update checks)
     Update,
+    /// Show the hosting service this status line reads quota and route from,
+    /// and ask it now
+    Hosting,
     /// The companion mod for Claude Code 2.1.287+: install, update, remove
     /// or show it
     Mod {
@@ -37,6 +40,14 @@ pub enum Command {
     /// background by renders)
     #[command(hide = true)]
     UpdateCheck,
+    /// Ask the hosting service for quota (`limits`) or route status (`link`)
+    /// and cache the answer (started in the background by renders)
+    #[command(hide = true)]
+    HostingRefresh {
+        what: String,
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// Run a `cmd` item's command and cache its output (started in the
     /// background by renders)
     #[command(hide = true)]

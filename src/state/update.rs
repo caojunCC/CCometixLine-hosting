@@ -1,39 +1,18 @@
-//! Whether a newer ccline is published. Renders only read `update.json`;
-//! when the last check is due they start a detached `ccline update-check`,
-//! which asks the npm registry, then its China mirror, then GitHub releases
-//! (through curl, so the binary carries no HTTP stack) and records the
-//! answer.
+//! Update checks. Upstream ccline asks the npm registry, its China mirror and
+//! GitHub releases for a newer version in a detached background process. This
+//! build sends nothing anywhere but the hosting service Claude Code itself
+//! uses, so it never checks: renders see no newer version and
+//! `ccline update` points to the releases page instead.
 
-use super::{dir, read_json, swr, write_json};
+use super::{dir, read_json};
 use crate::config::UpdateConfig;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 /// The running ccline.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
-pub const RELEASES: &str = "https://github.com/Haleclipse/CCometixLine/releases";
-
-/// Where to ask, and the JSON key holding the version.
-const SOURCES: &[(&str, &str)] = &[
-    (
-        "https://registry.npmjs.org/@cometix/ccline/latest",
-        "version",
-    ),
-    (
-        "https://registry.npmmirror.com/@cometix/ccline/latest",
-        "version",
-    ),
-    (
-        "https://api.github.com/repos/Haleclipse/CCometixLine/releases/latest",
-        "tag_name",
-    ),
-];
-/// Per-source time limit, in seconds.
-const FETCH_TIMEOUT: &str = "8";
-/// After a check where no source answered, try again this much later.
-const RETRY_SECS: i64 = 3_600;
+pub const RELEASES: &str = "https://github.com/caojunCC/CCometixLine-hosting/releases";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UpdateState {
@@ -46,8 +25,8 @@ pub struct UpdateState {
     pub ok: bool,
 }
 
-fn paths() -> (PathBuf, PathBuf) {
-    (dir().join("update.json"), dir().join("update.lock"))
+fn path() -> PathBuf {
+    dir().join("update.json")
 }
 
 /// `(major, minor, patch, is_release)`; a pre-release sorts before its
@@ -73,64 +52,21 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     matches!((semver(latest), semver(current)), (Some(l), Some(c)) if l > c)
 }
 
-/// The published version if it is newer than this one. Starts a background
-/// check when the last one is due; never waits for the network.
-pub fn available(config: &UpdateConfig, now: i64) -> Option<String> {
-    if !config.check {
-        return None;
-    }
-    let (path, lock) = paths();
-    let state: UpdateState = read_json(&path).unwrap_or_default();
-    let every = if state.ok {
-        i64::from(config.interval_hours.max(1)) * 3_600
-    } else {
-        RETRY_SECS
-    };
-    if now - state.checked_at >= every && swr::claim(&lock) {
-        swr::spawn(&lock, &["update-check".as_ref()]);
-    }
-    state.latest.filter(|v| is_newer(v, CURRENT))
+/// A newer published version. This build never checks, so there is none.
+pub fn available(_config: &UpdateConfig, _now: i64) -> Option<String> {
+    None
 }
 
-/// The last check's result, without starting one.
+/// The last check's result recorded by an earlier upstream ccline, if any.
 pub fn last() -> UpdateState {
-    read_json(&paths().0).unwrap_or_default()
+    read_json(&path()).unwrap_or_default()
 }
 
-/// Ask each source in turn; `None` when none answered with a version.
-pub fn fetch() -> Option<String> {
-    SOURCES.iter().find_map(|(url, key)| {
-        let mut cmd = Command::new("curl");
-        cmd.args(["-fsSL", "--max-time", FETCH_TIMEOUT, url])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let out = cmd.output().ok().filter(|o| o.status.success())?;
-        let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-        let version = json.get(key)?.as_str()?.trim().trim_start_matches('v');
-        semver(version).map(|_| version.to_string())
-    })
-}
-
-/// Check now, record the result and release the background lock. Returns
-/// what the sources said.
-pub fn check(now: i64) -> Option<String> {
-    let (path, lock) = paths();
-    let latest = fetch();
-    let previous: UpdateState = read_json(&path).unwrap_or_default();
-    let state = UpdateState {
-        checked_at: now,
-        ok: latest.is_some(),
-        latest: latest.clone().or(previous.latest),
-    };
-    let _ = write_json(&path, &state);
-    swr::release(&lock);
-    latest
+/// No check is made; kept for `ccline update-check` started by renders of an
+/// upstream ccline that shared this state directory.
+pub fn check(_now: i64) -> Option<String> {
+    let _ = std::fs::remove_file(dir().join("update.lock"));
+    None
 }
 
 #[cfg(test)]
@@ -147,5 +83,19 @@ mod tests {
         assert!(!is_newer("2.0.0+build.5", "2.0.0"));
         assert!(!is_newer("1.1", "1.0.0"));
         assert!(!is_newer("garbage", "1.0.0"));
+    }
+
+    #[test]
+    fn never_reports_an_update() {
+        assert_eq!(
+            available(
+                &UpdateConfig {
+                    check: true,
+                    interval_hours: 1
+                },
+                0
+            ),
+            None
+        );
     }
 }

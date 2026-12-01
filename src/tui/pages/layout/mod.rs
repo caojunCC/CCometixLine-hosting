@@ -597,7 +597,7 @@ mod tests {
     use super::*;
     use crate::tui::app::App;
     use crate::tui::app::tests::{ctrl, env, key, screen};
-    use crate::tui::doc::tests::temp_paths;
+    use crate::tui::doc::tests::{classic_paths, temp_paths};
     use crate::tui::pages::PageId;
 
     fn alt(code: KeyCode) -> KeyEvent {
@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn opens_the_nerd_font_browser_from_the_icon_field() {
-        let (dir, paths) = temp_paths("layout-browse");
+        let (dir, paths) = classic_paths("layout-browse");
         let mut app = App::new(Doc::open(paths), env());
         app.open_page(PageId::Layout);
         // Canvas: the directory; inspector: its icon.
@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn shows_where_a_narrow_line_wraps() {
-        let (dir, paths) = temp_paths("layout-wrap");
+        let (dir, paths) = classic_paths("layout-wrap");
         let mut app = App::new(Doc::open(paths), env());
         app.open_page(PageId::Layout);
         app.preview.width = Some(40);

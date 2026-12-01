@@ -602,13 +602,13 @@ mod tests {
     use crate::tui::app::App;
     use crate::tui::app::tests::{ctrl, env, key, screen};
     use crate::tui::doc::Doc;
-    use crate::tui::doc::tests::temp_paths;
+    use crate::tui::doc::tests::{classic_paths, temp_paths};
     use crate::tui::pages::PageId;
     use ratatui::crossterm::event::KeyCode;
 
     #[test]
     fn changes_skin_palette_glyphs_and_tokens() {
-        let (dir, paths) = temp_paths("style");
+        let (dir, paths) = classic_paths("style");
         let mut app = App::new(Doc::open(paths), env());
         app.open_page(PageId::Style);
         let s = screen(&mut app, 112, 33);

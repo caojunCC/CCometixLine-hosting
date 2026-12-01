@@ -1,6 +1,7 @@
 use ccometixline::cli::{Cli, Command, ModAction, PreviewArgs};
 use ccometixline::config::{Config, DepthSetting, LoadNote};
 use ccometixline::env::{AutoCompact, ClaudeSettings};
+use ccometixline::hosting;
 use ccometixline::input::{Input, MAX_INPUT_BYTES, SubagentInput};
 use ccometixline::metrics::{Commands, GitSource};
 use ccometixline::models::Registry;
@@ -19,6 +20,10 @@ fn main() {
     match cli.command {
         Some(Command::Preview(args)) => return preview(args),
         Some(Command::Update) => return update(),
+        Some(Command::Hosting) => return hosting_status(),
+        Some(Command::HostingRefresh { what, project }) => {
+            return hosting::refresh_command(&what, project.as_deref());
+        }
         Some(Command::Mod { action }) => return companion(action.unwrap_or(ModAction::Status)),
         Some(Command::RefreshGit { dir }) => return state::git_cache::refresh(&dir),
         Some(Command::UpdateCheck) => {
@@ -64,7 +69,7 @@ fn run(subagent: bool) {
     if let Some(payload) = tasks {
         return run_subagent(&payload, &text);
     }
-    let input = match Input::parse(&text) {
+    let mut input = match Input::parse(&text) {
         Ok(input) => input,
         Err(e) => {
             println!("\x1b[0mccline: could not read the status line input ({e})\x1b[0m");
@@ -75,8 +80,10 @@ fn run(subagent: bool) {
     let registry = Registry::load();
     let settings = ClaudeSettings::for_input(&input);
     let (now, tz) = (Utc::now().timestamp(), *Local::now().offset());
+    let hosting = hosting_view(&mut input, &config, &settings, now);
     let mut view = state::observe(&input, &text, &registry, now, tz);
     view.latest_version = state::update::available(&config.update, now);
+    view.hosting = hosting;
     let frame = Frame {
         now,
         tz,
@@ -108,6 +115,114 @@ fn run(subagent: bool) {
         guards: true,
     };
     println!("{}", ansi::emit(&lines, opts));
+}
+
+/// The hosting service's cached answers, after filling or refreshing the
+/// session's quota windows from them (see `hosting::merge`).
+fn hosting_view(
+    input: &mut Input,
+    config: &Config,
+    settings: &ClaudeSettings,
+    now: i64,
+) -> Option<std::rc::Rc<hosting::View>> {
+    let service = hosting::Service::detect(&config.hosting, settings)?;
+    let project = ccometixline::env::project_dir(input);
+    let view = service.view(
+        &config.hosting,
+        project.as_deref(),
+        Utc::now().timestamp_millis().max(0) as u64,
+    );
+    let since = hosting::reported_since(input, now);
+    if let Some(snapshot) = view.snapshot() {
+        hosting::merge(input, snapshot, since, now);
+    }
+    Some(std::rc::Rc::new(view))
+}
+
+/// `ccline hosting`: the service found, and its answers asked for now.
+fn hosting_status() {
+    use hosting::{Fetched, Resource, Service};
+    let (config, _) = Config::load();
+    let project = std::env::var("CLAUDE_PROJECT_DIR").ok().or_else(|| {
+        std::env::current_dir()
+            .ok()
+            .map(|d| d.to_string_lossy().into_owned())
+    });
+    let settings = ClaudeSettings::load(project.as_deref());
+    let Some(service) = Service::detect(&config.hosting, &settings) else {
+        eprintln!(
+            "ccline: no hosting service found{}. Claude Code's ANTHROPIC_BASE_URL and its token \
+             (ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY) are read from the \
+             environment, then from the env block of Claude settings; [hosting] base_url in \
+             config.toml overrides the address. The official API is never used.",
+            if config.hosting.enabled {
+                ""
+            } else {
+                " (hosting.enabled is false)"
+            }
+        );
+        std::process::exit(1);
+    };
+    let problem = |f: &Fetched| match f.error.as_deref() {
+        Some("offline") => "the service did not answer".to_string(),
+        Some("token") => "the service refused the token".to_string(),
+        Some("no_route") => "the token is not routed to an account yet".to_string(),
+        Some("unsupported") => {
+            "the service has no such endpoint (not a hosting service, or an older one)".to_string()
+        }
+        Some(other) => format!("unexpected answer ({other})"),
+        None => String::new(),
+    };
+    println!("Service  {}", service.base);
+    println!("Token    from {}", service.token_source);
+    let limits = service.refresh(Resource::Limits);
+    match limits.limits.as_ref() {
+        Some(answer) => {
+            if let Some(route) = &answer.route {
+                let show = |v: &Option<String>| v.clone().unwrap_or_else(|| "-".into());
+                println!(
+                    "Route    account {} · environment {} · device {}",
+                    show(&route.account_id),
+                    show(&route.environment_id),
+                    show(&route.device_id)
+                );
+            }
+            match &answer.limits {
+                Some(snapshot) => {
+                    let local = |ms: f64| {
+                        chrono::DateTime::from_timestamp_millis(ms as i64)
+                            .map(|t| t.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
+                            .unwrap_or_default()
+                    };
+                    for (name, w) in &snapshot.windows {
+                        println!(
+                            "Quota    {name} {}% · resets {}",
+                            w.utilization
+                                .map(|u| format!("{:.0}", u * 100.0))
+                                .unwrap_or_else(|| "-".into()),
+                            w.resets_at.map(local).unwrap_or_else(|| "-".into())
+                        );
+                    }
+                    if let Some(at) = snapshot.observed_at {
+                        println!("Seen     {}", local(at));
+                    }
+                }
+                None => {
+                    println!("Quota    none yet: the account has had no answer through the service")
+                }
+            }
+        }
+        None => println!("Quota    {}", problem(&limits)),
+    }
+    let link = service.refresh(Resource::Link);
+    match link.link.as_ref().and_then(|l| l.runtime.as_ref()) {
+        Some(runtime) if runtime.healthy => println!("Runtime  answers"),
+        Some(runtime) => println!(
+            "Runtime  not answering ({})",
+            runtime.error.as_deref().unwrap_or("unknown")
+        ),
+        None => println!("Runtime  {}", problem(&link)),
+    }
 }
 
 /// `subagentStatusLine`: one JSON object per task, `{"id", "content"}`.
@@ -194,19 +309,9 @@ fn companion(action: ModAction) {
 }
 
 fn update() {
-    use state::update::{CURRENT, RELEASES, is_newer};
-    match state::update::check(Utc::now().timestamp()) {
-        Some(latest) if is_newer(&latest, CURRENT) => {
-            println!("ccline {latest} is available (running {CURRENT}).");
-            println!("Upgrade:       npm update -g @cometix/ccline");
-            println!("Release notes: {RELEASES}/tag/v{latest}");
-        }
-        Some(latest) => println!("ccline {CURRENT} is up to date (latest published: {latest})."),
-        None => {
-            eprintln!("ccline: could not reach the npm registry or GitHub; try again later.");
-            std::process::exit(1);
-        }
-    }
+    use state::update::{CURRENT, RELEASES};
+    println!("ccline {CURRENT} (hosting build) makes no update checks.");
+    println!("Releases: {RELEASES}");
 }
 
 fn preview(args: PreviewArgs) {

@@ -914,7 +914,7 @@ mod tests {
 
     #[test]
     fn browses_every_nerd_font_icon() {
-        let (dir, paths) = temp_paths("layout-nerd");
+        let (dir, paths) = crate::tui::doc::tests::classic_paths("layout-nerd");
         let mut doc = Doc::open(paths);
         doc.edit(|c, _| {
             c.lines = vec![crate::config::LineConfig {

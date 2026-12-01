@@ -18,7 +18,8 @@ pub struct Preset {
     toml: &'static str,
 }
 
-pub const DEFAULT: &str = "cometix";
+/// This build starts from the hosting preset (`crate::hosting`).
+pub const DEFAULT: &str = "hosting";
 
 pub const PRESETS: &[Preset] = &[
     Preset {
@@ -172,6 +173,27 @@ glyphs = "nerd"
 [[line]]
 left = ["model", "dir", "git", { metric = "context", widget = "text" }, "cache"]
 right = [{ metric = "quota.5h", widget = "gauge" }, "cost"]
+"#,
+    },
+    Preset {
+        name: "hosting",
+        summary: "For a hosting service: model, context, 5-hour and weekly limits with pace and run-out, and the routed account",
+        tags: &["quota", "context"],
+        toml: r#"
+palette = "terminal"
+skin = "plain"
+glyphs = "unicode"
+separator = " │ "
+
+[[line]]
+left = [
+  "model",
+  { metric = "context", widget = "text", format = "{pct}%" },
+  { metric = "quota.5h", icon = "5h", cells = 8 },
+  { metric = "quota.7d", icon = "7d", cells = 8 },
+  "quota.eta",
+]
+right = ["hosting.route"]
 "#,
     },
 ];

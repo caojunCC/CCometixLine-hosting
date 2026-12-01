@@ -226,6 +226,18 @@ pub(crate) mod tests {
         (dir, paths)
     }
 
+    /// Temp paths whose config is upstream's classic `cometix` preset, the
+    /// starting point these TUI tests were written for (this build's default
+    /// is the `hosting` preset).
+    pub fn classic_paths(tag: &str) -> (PathBuf, Paths) {
+        let (dir, paths) = temp_paths(tag);
+        crate::presets::get("cometix")
+            .expect("cometix preset")
+            .save(&paths.config)
+            .unwrap();
+        (dir, paths)
+    }
+
     fn rule(pattern: &str) -> Rule {
         Rule {
             pattern: pattern.into(),

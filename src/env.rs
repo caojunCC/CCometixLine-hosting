@@ -31,6 +31,15 @@ pub fn color_depth() -> ColorDepth {
     ColorDepth::Ansi16
 }
 
+/// The session's project directory: the input's, else `CLAUDE_PROJECT_DIR`.
+pub fn project_dir(input: &Input) -> Option<String> {
+    input
+        .workspace
+        .as_ref()
+        .and_then(|w| w.project_dir.clone())
+        .or_else(|| std::env::var("CLAUDE_PROJECT_DIR").ok())
+}
+
 /// Claude Code's settings files that exist, highest precedence first:
 /// project local, project, then user (which honors `CLAUDE_CONFIG_DIR`).
 #[derive(Clone, Debug, Default)]
@@ -55,17 +64,26 @@ impl ClaudeSettings {
     /// Settings for the session's project, falling back to
     /// `CLAUDE_PROJECT_DIR` when the input has none.
     pub fn for_input(input: &Input) -> Self {
-        let project = input
-            .workspace
-            .as_ref()
-            .and_then(|w| w.project_dir.clone())
-            .or_else(|| std::env::var("CLAUDE_PROJECT_DIR").ok());
-        ClaudeSettings::load(project.as_deref())
+        ClaudeSettings::load(project_dir(input).as_deref())
+    }
+
+    /// Settings from already parsed files, highest precedence first.
+    pub fn from_values(values: Vec<serde_json::Value>) -> Self {
+        ClaudeSettings(values)
     }
 
     /// The first file that sets the value wins.
     fn find<T>(&self, get: impl Fn(&serde_json::Value) -> Option<T>) -> Option<T> {
         self.0.iter().find_map(get)
+    }
+
+    /// A variable from the settings' `env`, which Claude Code applies to
+    /// itself; empty values count as unset.
+    pub fn env_var(&self, key: &str) -> Option<String> {
+        self.find(|j| {
+            let v = j.get("env")?.get(key)?.as_str()?.trim();
+            (!v.is_empty()).then(|| v.to_string())
+        })
     }
 
     pub fn statusline_padding(&self) -> usize {

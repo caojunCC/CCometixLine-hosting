@@ -169,6 +169,8 @@ pub struct StateView {
     pub latest_version: Option<String>,
     /// What the companion mod reports for this session.
     pub bridge: Option<std::rc::Rc<bridge::Bridge>>,
+    /// The hosting service's cached answers (`hosting`).
+    pub hosting: Option<std::rc::Rc<crate::hosting::View>>,
 }
 
 /// Record this render: add a session sample, fold the session's cost into
@@ -232,6 +234,7 @@ pub fn observe(
         today_cost,
         latest_version: None,
         bridge: bridge::read(id, now * 1000).map(std::rc::Rc::new),
+        hosting: None,
     }
 }
 

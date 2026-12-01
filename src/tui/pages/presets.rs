@@ -356,13 +356,13 @@ mod tests {
     use crate::tui::app::App;
     use crate::tui::app::tests::{ctrl, env, key, screen};
     use crate::tui::doc::Doc;
-    use crate::tui::doc::tests::temp_paths;
+    use crate::tui::doc::tests::{classic_paths, temp_paths};
     use crate::tui::pages::PageId;
     use ratatui::crossterm::event::KeyCode;
 
     #[test]
     fn browses_filters_and_applies_presets() {
-        let (dir, paths) = temp_paths("presets");
+        let (dir, paths) = classic_paths("presets");
         let mut app = App::new(Doc::open(paths), env());
         app.open_page(PageId::Presets);
         let s = screen(&mut app, 112, 33);
@@ -528,15 +528,15 @@ mod tests {
 
     #[test]
     fn scrolls_on_a_small_terminal() {
-        let (dir, paths) = temp_paths("presets-small");
+        let (dir, paths) = classic_paths("presets-small");
         let mut app = App::new(Doc::open(paths), env());
         app.open_page(PageId::Presets);
-        for _ in 0..8 {
+        for _ in 0..crate::presets::PRESETS.len() - 1 {
             app.handle_key(key(KeyCode::Down));
         }
         let s = screen(&mut app, 80, 24);
         assert!(
-            s.contains("Powerline"),
+            s.contains("Hosting"),
             "the last card scrolls into view: {s}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
