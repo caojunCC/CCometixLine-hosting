@@ -9,6 +9,74 @@ A fast, composable status line for Claude Code, written in Rust, with a full-scr
 
 ![CCometixLine in Claude Code](assets/hero.webp)
 
+## Hosting service edition (this fork)
+
+This repository is a fork of [Haleclipse/CCometixLine](https://github.com/Haleclipse/CCometixLine) (MIT) for Claude Code pointed at a hosting service with `ANTHROPIC_BASE_URL`, where the service relays inference through a subscription account. What differs from upstream:
+
+- **Account limits from the start of a session**: upstream's `quota.5h`, `quota.7d` and `quota.eta` read only the `rate_limits` Claude Code puts in the status line input, and only after the first answer; some managed clients never send it. This edition also reads the 5-hour and 7-day windows of the account the token is routed to from the service's `GET /v1/limits`, so they show before the first answer. When the service saw a newer answer on the account than this session last reported (someone else, or another device, on the same account), the service's figures win.
+- **The hosting route**: the new `hosting.route` metric shows the account the token is routed to. When something is wrong it shows the state instead: `stopped` (the runtime isn't running), `runtime down` (it doesn't answer), `no route` (the token has no route), `token invalid` (the token is refused) or `offline` (the service doesn't answer).
+- **No outside requests**: upstream's update checks against npm, npmmirror and GitHub are removed. Apart from the hosting service Claude Code itself uses, this edition makes no network requests; local commands such as `git` run as before.
+- **Default preset `hosting`**: Unicode glyphs, no Nerd Font needed. One line with the model, context, the 5h/7d pace bars, the run-out estimate and the routed account:
+
+```text
+◆ Sonnet 4.6 │ ◔ 34% │ 5h ▀▀▀▀▀▀▀▀ 42% · 18:13 ⇣14% │ 7d ▀▀▀▀▀▀▀▀ 13% · Fri 20:00 ⇣42%        ☁ acc-team
+```
+
+In each `▀` cell of a pace bar, the upper half is the share of the limit used and the lower half the share of the window gone by. `⇡8%` means use runs 8 points ahead of the clock, `⇣` behind it, `±0%` level. If the current pace would use up a limit before it resets, the line ends with `⇥ 5h limit in 25:43`.
+
+### How it works
+
+- **Service address**: `[hosting] base_url` in `config.toml`; otherwise `ANTHROPIC_BASE_URL`, from the environment first, then the `env` of the Claude settings files (the project's `.claude/settings.local.json` and `.claude/settings.json`, then the user's `settings.json`). The official API (`*.anthropic.com`, `*.claude.ai`) is never contacted.
+- **Token**: `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, then `ANTHROPIC_API_KEY`, again from the environment first and then the settings `env`: the token Claude Code itself sends to the service. It goes only to that address, as an `Authorization: Bearer` header sent by curl. curl gets it on standard input, so it never appears in command-line arguments, and it isn't written to the cache.
+- **Renders never wait for the network**: a render reads only the cache under `~/.claude/ccline/state/hosting/`. When the cache is due, `ccline hosting-refresh` refreshes it in the background: limits every 60 seconds by default, the runtime every 300. A service without these endpoints (404) is asked again after an hour, and `hosting.route` stays hidden meanwhile.
+- `curl` must be installed; macOS, common Linux distributions and Windows 10 or later ship it.
+
+### Configuration
+
+```toml
+[hosting]
+enabled = true            # false turns hosting support off (update checks stay off)
+# base_url = "https://your-service.example"   # defaults to ANTHROPIC_BASE_URL
+refresh_secs = 60         # how often limits are read, 10 seconds at least
+link_refresh_secs = 300   # how often the runtime is checked
+```
+
+`hosting.route` goes on any line like other metrics. Its template fields are `account`, `environment`, `device` and `state`.
+
+### Diagnostics
+
+`ccline hosting` shows the service address and where the token came from (never the token), asks the service once right away, and prints the route, limits and runtime state.
+
+### What the hosting service provides
+
+Both endpoints are read-only, on the same entry as `POST /v1/messages`, with the same inference token (`Authorization: Bearer` or `x-api-key`).
+
+`GET /v1/limits`: the account the token is routed to, and that account's limit windows.
+
+```json
+{
+  "route": { "accountId": "acc-team", "environmentId": "env-team", "deviceId": "d1" },
+  "limits": {
+    "observedAt": 1764576000000,
+    "status": "allowed",
+    "representativeClaim": "five_hour",
+    "windows": {
+      "5h": { "utilization": 0.42, "resetsAt": 1764584000000, "status": "allowed" },
+      "7d": { "utilization": 0.13, "resetsAt": 1764900000000, "status": "allowed" }
+    }
+  }
+}
+```
+
+- `utilization` is a 0–1 fraction; times are Unix milliseconds. `observedAt` is when the service last saw `anthropic-ratelimit-unified-*` headers on an answer for the account. `limits` is `null` until there is one.
+- An invalid token gets 401 or 403; a token without a route gets 409 with `route_unassigned` in the error message.
+
+`GET /v1/link`: whether the routed runtime answers. This edition reads only its `runtime` field, for example `{"runtime": {"healthy": false, "error": "environment_not_running"}}`.
+
+### Install
+
+This edition ships only through this repository's [Releases](https://github.com/caojunCC/CCometixLine-hosting/releases) and source builds; `@cometix/ccline` on npm is upstream's and doesn't have these changes. Download and setup steps are under "Install" below.
+
 ## Highlights
 
 - **Your session at a glance**: model and effort, directory, git, context use, prompt cache countdown and hit ratio, the 5-hour and weekly limits with your pace against the clock, cost, PR and more: 30+ metrics in all.
@@ -23,27 +91,12 @@ A fast, composable status line for Claude Code, written in Rust, with a full-scr
 
 ## Install
 
-```bash
-npm install -g @cometix/ccline
-```
-
-<details>
-<summary>yarn, pnpm, the npm mirror</summary>
-
-```bash
-yarn global add @cometix/ccline
-pnpm add -g @cometix/ccline
-npm install -g @cometix/ccline --registry https://registry.npmmirror.com
-```
-
-</details>
-
-The package puts the binary at `~/.claude/ccline/ccline` and the `ccline` command on your PATH. To update later: `npm update -g @cometix/ccline`.
+Download the archive for your platform from this repository's [Releases](https://github.com/caojunCC/CCometixLine-hosting/releases), or build from source. `@cometix/ccline` on npm is upstream's, without hosting service support.
 
 <details>
 <summary>Manual download</summary>
 
-Download the archive for your platform from [Releases](https://github.com/Haleclipse/CCometixLine/releases) and put the binary at `~/.claude/ccline/ccline` (`ccline.exe` on Windows).
+Download the archive for your platform from [Releases](https://github.com/caojunCC/CCometixLine-hosting/releases) and put the binary at `~/.claude/ccline/ccline` (`ccline.exe` on Windows).
 
 | Platform | Archive |
 |---|---|
@@ -67,8 +120,8 @@ mv ccline ~/.claude/ccline/ && chmod +x ~/.claude/ccline/ccline
 <summary>Build from source</summary>
 
 ```bash
-git clone https://github.com/Haleclipse/CCometixLine.git
-cd CCometixLine
+git clone https://github.com/caojunCC/CCometixLine-hosting.git
+cd CCometixLine-hosting
 cargo build --release
 mkdir -p ~/.claude/ccline
 cp target/release/ccometixline ~/.claude/ccline/ccline
@@ -239,7 +292,8 @@ Live values need Claude Code to redraw the status line on a timer: set `refreshI
 |---|---|
 | `ccline` | Opens the configurator in a terminal; renders the status line when Claude Code pipes it a session |
 | `ccline preview` | Renders your config with the built-in sample sessions (`--all`, `-s <name or JSON file>`, `--subagent`, `--list`) |
-| `ccline update` | Checks for a newer version now. ccline also checks once a day in the background and shows `update` when one is out; it never downloads anything |
+| `ccline update` | This edition doesn't check for updates; it shows the Releases address |
+| `ccline hosting` | Shows the hosting service address and token source, and reads the route, limits and runtime state once now |
 | `ccline mod` | Installs, updates or removes the companion mod |
 
 ## Requirements
@@ -250,7 +304,7 @@ Live values need Claude Code to redraw the status line on a timer: set `refreshI
 
 ## Upgrading from v1
 
-v2 is a rewrite with a new config format; it doesn't read v1's `config.toml` or themes. Pick a preset in the configurator to start, or `cometix`, the default, which keeps v1's look. `models.toml` carries over unchanged. `--theme` and the Claude Code patcher are gone.
+v2 is a rewrite with a new config format; it doesn't read v1's `config.toml` or themes. Pick a preset in the configurator to start; `cometix` keeps v1's look (this edition's default preset is `hosting`). `models.toml` carries over unchanged. `--theme` and the Claude Code patcher are gone.
 
 ## Development
 
@@ -266,7 +320,7 @@ cargo build --release
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The original author is Haleclipse ([CCometixLine](https://github.com/Haleclipse/CCometixLine)); the hosting service changes are MIT as well.
 
 ## Star History
 

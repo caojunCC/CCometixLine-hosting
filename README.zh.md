@@ -13,7 +13,7 @@
 
 本仓库 fork 自 [Haleclipse/CCometixLine](https://github.com/Haleclipse/CCometixLine)（MIT），用于 Claude Code 的 `ANTHROPIC_BASE_URL` 指向托管服务、由服务端用订阅账号中继推理的场景。与上游的区别：
 
-- **会话一开始就显示账号额度**：上游的 `quota.5h`、`quota.7d`、`quota.eta` 只读 Claude Code 在收到第一次回复后写进状态栏输入的 `rate_limits`。本版本还会从托管服务的 `GET /v1/limits` 读取令牌所路由账号的 5 小时、7 天窗口，所以第一次回复前就能显示。如果服务端看到的数据比本会话最近一次回复更新（同一账号上有其他人或其他设备在用），以服务端数据为准。
+- **会话一开始就显示账号额度**：上游的 `quota.5h`、`quota.7d`、`quota.eta` 只读 Claude Code 在收到第一次回复后写进状态栏输入的 `rate_limits`，有些托管客户端根本不提供这个字段。本版本还会从托管服务的 `GET /v1/limits` 读取令牌所路由账号的 5 小时、7 天窗口，所以第一次回复前就能显示。如果服务端看到的数据比本会话最近一次回复更新（同一账号上有其他人或其他设备在用），以服务端数据为准。
 - **显示托管路由**：新指标 `hosting.route` 显示令牌当前调用的账号。出问题时显示对应状态：运行时没有运行为 `stopped`，运行时无应答为 `runtime down`，令牌未分配路由为 `no route`，令牌被拒为 `token invalid`，服务无响应为 `offline`。
 - **不访问外网**：去掉了上游向 npm、npmmirror 和 GitHub 查询新版本的请求。除了 Claude Code 自己使用的托管服务地址，本版本不发出任何网络请求；`git` 等本地命令照常运行。
 - **默认预置 `hosting`**：使用 Unicode 字形，不需要 Nerd Font。一行显示模型、上下文、5h/7d 配速条、预计用尽时间和路由账号：
